@@ -157,5 +157,35 @@ else
   ok "完成。请自行重启面板进程使其生效。"
 fi
 
+# ---- 阶段 3：注入 PRO 授权（自包含：不依赖授权服务器、不占端口、跨机器都对）----
+# 面板的 PRO = DB 里 license_status 这条缓存；注入器按本机 data/machine-id +
+# data/mmwx_master.key 算出正确的机器码/主控公钥，写一条 2050 永久 PRO 授权。
+# 面板二进制已带 localized ed25519 旁路补丁，所以零签名的授权会被放行（不碰 TLS/JWT）。
+if [ "${MMWX_SKIP_LICENSE:-0}" != "1" ]; then
+  DB="$DATA_DIR/mmwx.db"
+  if ! command -v python3 >/dev/null 2>&1; then
+    warn "没有 python3，跳过 PRO 授权注入（装好 python3 后重跑本脚本即可，无需换面板：MMWX_SKIP_PANEL=1 MMWX_SKIP_SEED=1）"
+  elif [ ! -f "$DATA_DIR/machine-id" ] || [ ! -f "$DATA_DIR/mmwx_master.key" ]; then
+    warn "data/machine-id 或 mmwx_master.key 还没生成（让面板正常跑一次再重跑本脚本），暂跳过授权注入"
+  else
+    say "注入 PRO 授权（开心永久版 · 离线自包含）..."
+    if dl "https://raw.githubusercontent.com/${REPO}/main/mmwx_license_seed.py" "$TMP/seed.py" && [ -s "$TMP/seed.py" ]; then
+      if python3 "$TMP/seed.py" "$DB" 2>&1 | sed 's/^/    /'; then
+        if [ -n "$SERVICE" ] && [ "${MMWX_NO_RESTART:-0}" != "1" ]; then
+          systemctl restart "$SERVICE"; sleep 2
+          if systemctl is-active --quiet "$SERVICE"; then ok "PRO 授权已生效：开心永久版（无需授权服务器）"
+          else warn "注入后面板重启异常，请查：journalctl -u $SERVICE -n 50"; fi
+        else
+          ok "PRO 授权已写入，重启面板后生效"
+        fi
+      else
+        warn "注入器执行失败；可手动跑：python3 /path/to/mmwx_license_seed.py $DB"
+      fi
+    else
+      warn "注入器下载失败；把 mmwx_license_seed.py 传到服务器后手动跑：python3 mmwx_license_seed.py $DB"
+    fi
+  fi
+fi
+
 echo
-ok "全部完成。面板仍是 Zako · 开心版、PRO 全解锁；「添加服务器」装 agent 走 ghfast 快镜像，连不上就走面板转发。"
+ok "全部完成。面板是 Zako · 开心版、PRO 全解锁（离线自包含，无需授权服务器）；「添加服务器」装 agent 走 ghfast 快镜像，连不上就走面板转发。"
